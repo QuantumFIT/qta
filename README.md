@@ -16,7 +16,7 @@ On a slower computer the game keeps itself playable. When it falls under 30 fram
 up; once there is room again it goes back up. A browser that holds every page at 30 frames a second, as on battery,
 is left alone.
 
-Play it at **https://ondrik.github.io/qta/**. It installs as an app (the browser's "Install" or "Add to Home
+Play it at **https://quantum.fit.vut.cz/qta/**. It installs as an app (the browser's "Install" or "Add to Home
 Screen"), and once you have played it starts with no connection too, on each map you have opened.
 
 The game in progress is saved, one per map, every 20 seconds, when you pause and when you switch away; the title
@@ -25,7 +25,7 @@ weapons and quantum charges, the arcs, the day, and the wanted level (the police
 job in progress. Game over clears it.
 
 Every released version stays playable: pick one from the version menu on the title screen, or browse
-**https://ondrik.github.io/qta/v/**.
+**https://quantum.fit.vut.cz/qta/v/**.
 
 ## Play locally
 
