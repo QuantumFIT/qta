@@ -50,7 +50,8 @@ To release, tag the commit (`git tag -a v7 -m "what changed"`) and push the tag 
 | Space | shoot on foot · handbrake in a car |
 | Enter / F / E | get in or out of cars (occupied ones too: you walk to the driver's door, open it, drag the driver out and climb in) · into a moored **boat** from the bank, out at a bank · at a jetty: go **fishing** |
 | Q / Tab | switch weapon |
-| **B** | your **phone**: the ψ-feed, heists, businesses, skills (the game waits while it's out) |
+| **B** | your **phone**: the ψ-feed, heists, businesses, skills, **shifts** (WORK), your photo **album** (the game waits while it's out) |
+| **K** | the **camera**: the world holds still; arrows look around, Q / E zoom, Enter or Space takes the picture (S on the result saves it to your device) |
 | **C** | **switch** between yourself and Bára (not while wanted or on a job) · in a garage: a change of clothes |
 | **X** | **superposition**: split your car into 3 branches (press again to collapse) |
 | **T** | **entangle** with a car nearby · T again: measure the pair and **swap places** with it |
@@ -64,7 +65,7 @@ To release, tag the commit (`git tag -a v7 -m "what changed"`) and push the tag 
 | O (title screen) | **online co-op** with a friend: host, then send them the link it gives you (or the room code) |
 | H (title screen) | your achievements |
 
-On phones and tablets, touch buttons appear automatically (📱 is the phone, 👥 switches characters). On the title screen, tap the left half to play
+On phones and tablets, touch buttons appear automatically (📱 is the phone, 👥 switches characters, 📷 is the camera). On the title screen, tap the left half to play
 and the right half for the Physics Lab.
 
 For testing there is a hidden **debug console**: type `debug` while playing (best while paused, since E and G also
@@ -247,6 +248,33 @@ trucks do their rounds: two at a time in the morning, one in the afternoon, none
 full bin, and a dustman in hi-vis jumps down, wheels the bin to the back, tips it in, wheels it back and climbs in
 again. An emptied bin fills up again within a day. Knock one over with your car and the next crew stands it up.
 The truck is a vehicle like any other: you can take it, and the dustman is left standing.
+
+## The city's calendar, shifts and the album
+
+The game follows the real calendar: more snow in winter (and often snow on the ground when you start), none in
+summer. From late November to 23 December, inner Brno has its **Christmas market** on Náměstí Svobody: wooden stalls
+round a lit tree, from 10:00 to 22:00, with a crowd going from stall to stall. Enter at a stall buys a mulled wine
+(svařák, $3), which brings your health back up. The tree stays until 6 January. On New Year's Eve and New Year's
+Day, fireworks go up all over Brno at midnight.
+
+Now and then a **tram breaks down**: it stops with its hazard lights on (⚠ over it), and the trams behind it queue.
+After a minute or two it gets going again by itself, or you can walk up to its front and press Enter to reset the
+breaker, and the driver gives you $250.
+
+**Shifts** (the phone's WORK tab) are honest work, paid as you go. Get into the right vehicle and start one there;
+if you're not in one, the tab marks the nearest on your map. Getting out ends the shift.
+
+| Shift | What you do | Pay |
+| --- | --- | --- |
+| Taxi | Pick up the fare waiting at the arrow, then drive them where they ask (a landmark, often). The fare walks off if the police are after you, and gets out if your driving wrecks the car. | Fare by distance, plus a tip for a quick ride |
+| Tram driver (inner Brno) | Stop at every stop on the line and wait while people get on and off. Skip three stops and dispatch takes you off the line. | $60 a stop, $100 on time |
+| Dustman | Stop beside a full bin (the arrow): your dustman gets out and empties it. Wait for him. | $45 a bin, $65 for a knocked-over one |
+
+The **camera** (K, or 📷) freezes the world and hides the HUD. Get a landmark into the middle of the frame and take
+the picture: it goes into your **album** (the phone's ALBUM tab) with a short note on its history. Inner Brno has 31
+landmarks, from the Old Town Hall and Petrov to Villa Tugendhat, Gödel's birthplace and FIT. The island has 17, each
+with a bit of physics behind its name. The album lists the ones you haven't found by district, and Enter marks one on
+your map. The album is kept in your browser, apart from saved games, so a new game keeps it.
 
 ## Fishing
 

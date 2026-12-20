@@ -4169,7 +4169,7 @@ function updatePlayer(dt) {
   if (!!qpc !== !!player.qpcHint) { if (qpc) msg(`FIT BUT's quantum computer. ${touchOn() ? '⇄' : 'Enter'}: run Grover's search on it.`, 3); player.qpcHint = qpc; }
   const epr = !player.car && heat >= 8 ? eprPhones().findIndex(e => d2(e.x, e.y, player.x, player.y) < 30 * 30) : -1;
   if (epr !== player.eprHint) { if (epr >= 0) msg(`An entangled payphone. ${touchOn() ? '⇄' : 'Enter'}: a Bell measurement, and you teleport to its twin.`, 3); player.eprHint = epr; }
-  if (hit('Enter', 'KeyF', 'KeyE')) { if (garageEnter() || bizEnter() || (!player.isGuest && campEnter())) return; const hz = !player.car && !player.isGuest ? eggHatchAt(player.x, player.y) : -1; if (hz >= 0) { enterCellar(hz); return; } if (!player.car && !player.isGuest && eggPostAt(player.x, player.y)) { eggPost(); return; } if (!player.car && !player.isGuest && bulbAt(player.x, player.y)) { bulbOpen(); return; } const fs = !player.car && fishSpotAt(player.x, player.y); if (qpc) { qcOpen(); return; } if (chs) { chshOpen(chs); return; } if (con) { aodOpen(); return; } if (epr >= 0) { startBell(epr); return; } if (fs) startFishing(fs); else enterExit(); }
+  if (hit('Enter', 'KeyF', 'KeyE')) { if (garageEnter() || bizEnter() || cityEnter() || (!player.isGuest && campEnter())) return; const hz = !player.car && !player.isGuest ? eggHatchAt(player.x, player.y) : -1; if (hz >= 0) { enterCellar(hz); return; } if (!player.car && !player.isGuest && eggPostAt(player.x, player.y)) { eggPost(); return; } if (!player.car && !player.isGuest && bulbAt(player.x, player.y)) { bulbOpen(); return; } const fs = !player.car && fishSpotAt(player.x, player.y); if (qpc) { qcOpen(); return; } if (chs) { chshOpen(chs); return; } if (con) { aodOpen(); return; } if (epr >= 0) { startBell(epr); return; } if (fs) startFishing(fs); else enterExit(); }
   if (!player.car) { // walking up to a jetty or the AOD console: say what it is for
     const fs = fishSpotAt(player.x, player.y) || con;
     if (fs && fs !== player.fishHint) msg(fs === con ? `The AOD console: plan atom moves. ${touchOn() ? '⇄' : 'Enter'}: sit down.` : `A fishing jetty. ${touchOn() ? '⇄' : 'Enter'}: fish.`, 2.5);
@@ -4598,6 +4598,7 @@ function missionLine() {
   if (!mission) return null;
   if (mission.type === 'camp') return campLine();
   if (mission.type === 'heist') return { line: heistLine(mission), arc: HEIST_DEF[mission.h].name, timer: 0 };
+  if (mission.type === 'shift') return { line: shiftLine(mission), arc: SHIFTS[mission.job].name + ' SHIFT', timer: 0 };
   let line = '';
   switch (mission.type) {
     case 'deliver': line = mission.stage ? `Deliver the case · P(bomb) ${Math.round(mission.bomb * 100)}%` : 'Pick up the briefcase'; break;
@@ -4625,6 +4626,7 @@ function missionTarget() {
   switch (mission.type) {
     case 'camp': return CHAP[mission.ch].goal(mission);
     case 'heist': return heistTarget(mission);
+    case 'shift': return shiftTarget(mission);
     case 'deadline': return mission;
     case 'steal': return mission.stage === 0 ? mission.car : mission;
     case 'hit': return mission.ped;
@@ -4672,6 +4674,7 @@ function completeMission(factor = 1, title = 'JOB DONE') {
 function cleanupMission(m) {
   if (m.type === 'camp') { CHAP[m.ch].end(m); return; }
   if (m.type === 'heist') { heistCleanup(m); return; }
+  if (m.type === 'shift') { shiftCleanup(m); return; }
   if (m.type === 'steal' && m.car) m.car.mission = false;
   if (m.type === 'hit' && m.ped) m.ped.target = false;
   if (m.type === 'entangle') { m.a.mission = false; m.b.mission = false; }
@@ -4714,7 +4717,8 @@ function updateMissions(dt) {
     if (m.timer > 0) { m.timer -= dt; if (m.timer <= 0) { failMission('Out of time.'); return; } }
     if (player.down) return;
     const near = (o, r = 28) => d2(o.x, o.y, P0.x, P0.y) < r * r;
-    if (m.type === 'heist') heistTick(m, dt);
+    if (m.type === 'shift') shiftTick(m, dt);
+    else if (m.type === 'heist') heistTick(m, dt);
     else if (m.type === 'deliver') {
       if (m.stage === 0 && near(m)) {
         const t = farTile(900, 2200);
@@ -5314,6 +5318,7 @@ function updateTrams(dt, active) {
         }
         if (free < t.v * 0.25 && !o.sec && t.v > 40 && Math.random() < dt * 4) tramBell(t);
       } else t.wait = 0;
+      if (t.fault) target = 0; // (broken down: see updateFault)
       // speed up gently, brake firmly (hard, if something came out right in front)
       if (t.v < target) t.v = Math.min(target, t.v + K.acc * dt);
       else t.v = Math.max(target, t.v - (t.v - target > (t.train ? 12 : 30) ? K.ebrk : K.brk) * dt);
@@ -5462,8 +5467,8 @@ function tramDoors(t) {
   });
   return D;
 }
-function tramPax(t, st, dt) {
-  const pl = st.pl; if (!pl || t.cab) return;
+function tramPax(t, st, dt, shift) {
+  const pl = st.pl; if (!pl || (t.cab && !shift)) return;
   if (!t.pax || t.pax.st !== st) { t.pax = { st, off: Math.random() < 0.3 ? 0 : randi(1, Math.min(t.train ? 14 : 6, pl.cap)), offT: 0.3, on: false }; if (t.train) { if (!pl.spots) platSpots(pl); t.dside = pl.side; } }
   const X = t.pax; if (t.doors < 0.9) return; // (the doors open first)
   const D = tramDoors(t); if (!D.length) return;
@@ -9489,7 +9494,7 @@ function drawWorld() {
   drawSignals(v);
   drawDecals(v);
   drawWantedGround(v);
-  drawBins();
+  drawBins(); drawCity();
   drawMarkers();
   drawCampGround();
   drawBiz(); drawHeist(); drawAltChar();
@@ -10294,7 +10299,9 @@ const HELP = [
   ['Space', 'shoot on foot · handbrake in a car'],
   ['Enter / F / E', 'get in or out of cars (occupied ones too) · a tram, at its front · a boat, from the bank · fish at a jetty · park a car in your garage, or take one out'],
   ['Q / Tab', 'switch weapon'],
-  ['B · C', 'your phone: the ψ-feed, heists, businesses, skills · switch between you and Bára (not while wanted or on a job)'],
+  ['B · C', 'your phone: the ψ-feed, heists, businesses, skills, shifts, your album · switch between you and Bára (not while wanted or on a job)'],
+  ['K', 'the camera: get a landmark into the middle of the frame and snap it for your album'],
+  ['Shifts', 'in a taxi, a tram\'s cab or a garbage truck, the phone\'s WORK tab starts a shift that pays as you go'],
   ['X', 'superposition: split your car into 3 branches'],
   ['V', 'slow motion + amplitude arrows (while superposed)'],
   ['T', 'entangle with a car nearby · T again: swap places with it'],
@@ -10408,10 +10415,20 @@ const ACH = {
   launder: ['Spin Cycle', 'Washed $50,000 of dirty money through your businesses.'],
   tycoon: ['Tycoon', 'Owned every business on the map.'],
   viral: ['Gone Viral', 'Reached 100 fame on the ψ-feed.'],
+  // the city's calendar, shifts and the album
+  photo: ['Say Cheese', 'Photographed a landmark.'],
+  album10: ['Sightseer', 'Had ten landmarks in your album.'],
+  albumall: ['Postcard Collector', 'Photographed every landmark on a map.'],
+  taxi: ['Where To?', 'Drove five fares in one taxi shift.'],
+  tramshift: ['Next Stop', 'Served ten stops in one tram shift.', 'b'],
+  dustshift: ['Bin Day', 'Emptied ten bins in one dustman shift.'],
+  fixer: ['Breaker Reset', 'Got a broken-down tram going again.', 'b'],
+  xmas: ['Svařák', 'Had a mulled wine at the Christmas market on Náměstí Svobody.', 'b'],
+  newyear: ['Šťastný nový rok', 'Saw the New Year in over Brno.', 'b'],
 };
 // from the easiest to the hardest: the order of the tiles, and the next to find is the first you haven't (that can be had
 // on this map: the third field, b or 5 Brno)
-const ACH_ORDER = ['superpose', 'wasted', 'copcar', 'busted', 'swap', 'job', 'switch', 'nowit', 'drops', 'tunnel', 'day', 'tourist', 'spilberk', 'station', 'jakub', 'godel', 'jost', 'qclock', 'tram', 'army', 'tank', 'sail', 'cellars', 'formula', 'bren', 'garage', 'heist', 'loos', 'joke', 'lab', 'atoms', 'quantumpc', 'bell', 'schrodinger', 'wl6', 'edison', 'kometa', 'cow', 'panda', 'sealion', 'jackal', 'justice', 'mach', 'mahen', 'onyx', 'marble', 'bells', 'duck', 'hantec', 'pilgram', 'coop', 'drone', 'wl7', 'qtunnel', 'train', 'hrabal', 'arc', 'launder', 'camp1', 'ignis', 'uvcat', 'lucky', 'deadline', 'lowkey', 'ashore', 'wl8', 'camp2', 'teleport', 'mult9', 'heist3', 'monk', 'wl9', 'crowd', 'dragon', 'birk', 'tycoon', 'viral', 'conquer', 'camp3', 'wl10', 'notes', 'ground', 'carrier', 'squad', 'skill', 'laude'];
+const ACH_ORDER = ['superpose', 'wasted', 'copcar', 'busted', 'swap', 'job', 'switch', 'nowit', 'drops', 'tunnel', 'day', 'tourist', 'spilberk', 'station', 'jakub', 'godel', 'jost', 'qclock', 'tram', 'army', 'tank', 'sail', 'cellars', 'formula', 'bren', 'garage', 'heist', 'loos', 'joke', 'lab', 'atoms', 'quantumpc', 'bell', 'schrodinger', 'wl6', 'edison', 'kometa', 'cow', 'panda', 'sealion', 'jackal', 'justice', 'mach', 'mahen', 'onyx', 'marble', 'bells', 'duck', 'hantec', 'pilgram', 'coop', 'drone', 'wl7', 'qtunnel', 'train', 'hrabal', 'arc', 'launder', 'camp1', 'ignis', 'uvcat', 'lucky', 'deadline', 'lowkey', 'ashore', 'wl8', 'camp2', 'teleport', 'mult9', 'heist3', 'monk', 'wl9', 'crowd', 'dragon', 'birk', 'tycoon', 'viral', 'conquer', 'camp3', 'wl10', 'notes', 'ground', 'carrier', 'squad', 'skill', 'laude', 'photo', 'taxi', 'dustshift', 'tramshift', 'fixer', 'album10', 'albumall', 'xmas', 'newyear'];
 const achHere = k => { const w = ACH[k][2]; return !w || (w === 'b' && BRNO) || (w === '5' && B5); };
 const ACH_GOT = (() => { try { const o = JSON.parse(localStorage.getItem('qta.ach') || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; } })();
 const achToasts = [];
@@ -10449,6 +10466,15 @@ function drawAchToast() {
 }
 // what to do for each, in detail: what buying one on the achievements page shows
 const ACH_HOW = {
+  photo: 'Press K for the camera, get a landmark into the middle of the frame and snap it.',
+  album10: 'Photograph ten different landmarks (K). The phone\'s ALBUM tab lists them.',
+  albumall: 'Photograph every landmark on the map: the phone\'s ALBUM tab marks the ones you haven\'t found.',
+  taxi: 'Get into a taxi, start a shift from the phone\'s WORK tab and drive five fares.',
+  tramshift: 'Climb into a tram\'s cab, start a shift from the phone\'s WORK tab and serve ten stops.',
+  dustshift: 'Get into a garbage truck, start a shift from the phone\'s WORK tab and empty ten bins.',
+  fixer: 'When a tram breaks down, walk up to its front and press Enter.',
+  xmas: 'From late November to 23 December, buy a mulled wine at a stall of the Christmas market on Náměstí Svobody (Enter).',
+  newyear: 'Play on New Year\'s Eve or New Year\'s Day and be in Brno at midnight.',
   superpose: 'In a car, press X: it splits into three branches for a few seconds.',
   wasted: 'Lose all your health.',
   copcar: 'Pull a police officer out of their cruiser (Enter by the driver\'s door) and drive off in it.',
@@ -10713,15 +10739,21 @@ function drawOver() {
 // skids, spinning on until it hits something: a crash, and the cars stand there a while with their hazard lights on.
 // Fog hides you: the police see less far, and lose track of you twice as fast (rain and snow a little). The quantum
 // clock at ÚPT gives the forecast. In online co-op the host's weather is the guest's
+// the season, from the real date (see the city's calendar)
+let SEASON = (() => {
+  const d = new Date(), m = d.getMonth(), day = d.getDate();
+  return { winter: m === 11 || m <= 1, summer: m >= 5 && m <= 7, market: (m === 10 && day >= 25) || (m === 11 && day <= 23), tree: (m === 10 && day >= 25) || m === 11 || (m === 0 && day <= 6), nye: (m === 11 && day === 31) || (m === 0 && day === 1) };
+})();
+const snowW = () => SEASON.winter ? (BRNO ? 0.4 : 0.2) : SEASON.summer ? 0 : (BRNO ? 0.1 : 0.05);
 const WX_KINDS = ['clear', 'rain', 'fog', 'snow'], UMBS = ['#c0392b', '#1f3a5f', '#2c2c2c', '#f1c40f', '#8e44ad', '#16a085', '#d35400', '#ecf0f1'];
 const WX_R = Float32Array.from({ length: 2400 }, () => Math.random()); // (where each raindrop and snowflake is)
 function wxPick() {
-  const h = dayT * 24, w = { clear: 0.46, rain: 0.22, fog: h < 9 || h > 20 ? 0.2 : 0.09, snow: BRNO ? 0.16 : 0.07 };
+  const h = dayT * 24, w = { clear: 0.46, rain: 0.22, fog: h < 9 || h > 20 ? 0.2 : 0.09, snow: snowW() };
   let r = Math.random() * Object.values(w).reduce((a, b) => a + b, 0);
   for (const k of WX_KINDS) if ((r -= w[k]) <= 0) return k;
   return 'clear';
 }
-function wxReset() { Object.assign(WX, { k: 'clear', f: 0, max: 1, to: 'clear', nextK: wxPick(), next: rand(120, 300), wet: 0, cover: 0, crashT: 8, told: {} }); }
+function wxReset() { Object.assign(WX, { k: 'clear', f: 0, max: 1, to: 'clear', nextK: wxPick(), next: rand(120, 300), wet: 0, cover: 0, crashT: 8, told: {} }); if (SEASON.winter && Math.random() < 0.5) WX.cover = rand(0.5, 0.8); } // (in winter, often snow on the ground already)
 const wxPack = () => [WX_KINDS.indexOf(WX.k), +WX.f.toFixed(2), +WX.wet.toFixed(2), +WX.cover.toFixed(2), WX_KINDS.indexOf(WX.to), Math.round(WX.next), WX_KINDS.indexOf(WX.nextK)];
 function wxUnpack(a) { Object.assign(WX, { k: WX_KINDS[a[0]] || 'clear', f: +a[1] || 0, wet: +a[2] || 0, cover: +a[3] || 0, to: WX_KINDS[a[4]] || WX_KINDS[a[0]] || 'clear', next: a[5] ?? WX.next, nextK: WX_KINDS[a[6]] || WX.nextK }); WX.max = Math.max(WX.f, 0.6); }
 // how well a car's tyres grip (1 dry): tracks don't mind as much; the traffic drives with care
@@ -12699,7 +12731,7 @@ function drawFace(k, x, y, s, radio) { // (x, y the box's top left, s its side)
 }
 // ---- the scenes: talk cards, the game paused (Enter for the next line, Esc skips the rest)
 let SCN = null;
-const MODAL = ['aod', 'qc', 'chsh', 'bulb', 'garage', 'scene', 'phone'];
+const MODAL = ['aod', 'qc', 'chsh', 'bulb', 'garage', 'scene', 'phone', 'photo'];
 function sceneOpen(title, lines, then) {
   SCN = { title, L: lines.map(l => typeof l === 'function' ? l() : l).filter(Boolean), i: 0, t: 0, then };
   if (!SCN.L.length) { const f = then; SCN = null; if (f) f(); return; }
@@ -13265,12 +13297,15 @@ function aiBin(c, dt) {
     aiTraffic(c, dt);
     if ((c.binCd = (c.binCd || 0) - dt) > 0) return;
     c.binCd = 0.2;
-    const ca = Math.cos(c.angle), sa = Math.sin(c.angle);
-    const b = binsNear(c.x, c.y, 70).find(b => !b.by && (binFull(b) || b.down) && Math.abs((b.hx - c.x) * ca + (b.hy - c.y) * sa) < 18 && Math.abs(-(b.hx - c.x) * sa + (b.hy - c.y) * ca) < 60);
+    const b = binBeside(c);
     if (b) { b.by = c; c.bins = { b, t: 0, crew: null }; }
     return;
   }
   applyControls(c, 0, 0, true, dt); c.ai.np = 0;
+  binCrew(c, dt);
+}
+function binCrew(c, dt) { // (the truck has stopped by a bin: its dustman gets out, does it, gets in again)
+  const J = c.bins;
   J.t += dt;
   if (!J.crew && Math.abs(c.speed) < 4 && J.t > 0.6) { // (the door opens, the dustman jumps down on the kerb side)
     const b = J.b, side = -(b.hx - c.x) * Math.sin(c.angle) + (b.hy - c.y) * Math.cos(c.angle) > 0 ? 1 : 0;
@@ -13291,18 +13326,18 @@ function binDone(c) {
 // the dustman: to the bin, with it to the back of the truck, the lift, back to where it stands, and in again
 function dustStep(p, dt) {
   const D = p.dust, c = D.c, b = D.b;
-  if (c.dead || c.driver !== 'bin' || c.bins === null || !cars.includes(c) || d2(c.x, c.y, p.x, p.y) > 220 * 220) { // (the truck went without him)
+  if (c.dead || (c.driver !== 'bin' && !c.shiftBins) || c.bins === null || !cars.includes(c) || d2(c.x, c.y, p.x, p.y) > 220 * 220) { // (the truck went without him)
     if (b.carried === p) { b.carried = null; b.tip = 0; } b.by = null; p.dust = null; return;
   }
   const ca = Math.cos(c.angle), sa = Math.sin(c.angle), l = CT.garbage.l;
   const go = (x, y, sp) => { const d = Math.hypot(x - p.x, y - p.y); if (d < 5) return true; const a = Math.atan2(y - p.y, x - p.x); p.angle = a; p.moving = true; p.anim += dt * 10; moveFree(p, Math.cos(a) * sp, Math.sin(a) * sp, dt, 4); return false; };
   const rear = { x: c.x - ca * (l / 2 + 7), y: c.y - sa * (l / 2 + 7) };
-  if (D.st === 'to') { if (go(b.x, b.y, 62)) { D.st = 'carry'; b.carried = p; b.down = false; } }
+  if (D.st === 'to') { if (go(b.x, b.y, 62)) { D.st = 'carry'; D.was = b.down; b.carried = p; b.down = false; } }
   else if (D.st === 'carry') { if (go(rear.x, rear.y, 48)) { D.st = 'tip'; D.t = 0; p.angle = c.angle; } }
   else if (D.st === 'tip') {
     p.moving = false; D.t += dt; b.tip = Math.min(1, D.t / 0.7) - Math.max(0, (D.t - 1.6) / 0.6);
     if (D.t > 0.7 && D.t < 1.6 && Math.random() < 0.5 && onScreen(rear.x, rear.y)) addPart(rear.x - ca * 2, rear.y - sa * 2, ca * rand(20, 50) + rand(-15, 15), sa * rand(20, 50) + rand(-15, 15), 0.4, rand(1.5, 2.5), pick(['#6b5a3a', '#8a8a7a', '#c9c2a8', '#3a5a2a']), 0, true);
-    if (D.t > 2.2) { b.tip = 0; b.full = false; b.refill = time + DAY_LEN * rand(0.6, 1); D.st = 'back'; if (onScreen(p.x, p.y)) sfx.clink(); }
+    if (D.t > 2.2) { b.tip = 0; b.full = false; b.refill = time + DAY_LEN * rand(0.6, 1); D.st = 'back'; if (onScreen(p.x, p.y)) sfx.clink(); if (c.shiftBins) shiftBin(b, D.was); }
   }
   else if (D.st === 'back') { if (go(b.hx, b.hy, 48)) { b.carried = null; b.x = b.hx; b.y = b.hy; D.st = 'in'; } }
   else if (D.st === 'in') { const s = sideSpot(c, 1) || sideSpot(c) || c; if (go(s.x, s.y, 62)) { peds.splice(peds.indexOf(p), 1); b.by = null; c.bins.crew = null; c.door = 1; binDone(c); c.binCd = 1.5; } }
@@ -13353,6 +13388,435 @@ function drawGarbage(c) { // a cab, the compactor body with its ribs, the hopper
   ctx.fillStyle = '#4a4f57'; rrect(-l / 2, -w / 2 + 1, 8, w - 2, 2); ctx.fillStyle = '#16181c'; ctx.fillRect(-l / 2 + 1, -w / 2 + 4, 3, w - 8); // the hopper
   if (c.bins && Math.sin(time * 10) > 0) { ctx.fillStyle = '#ffb300'; ctx.beginPath(); ctx.arc(l / 2 - 10, -w / 2 + 3, 2, 0, TAU); ctx.arc(l / 2 - 10, w / 2 - 3, 2, 0, TAU); ctx.fill(); }
   ctx.restore();
+}
+
+// ============================================================ the city's calendar: seasons, events, shifts, the album
+// The real date sets the season: more snow in winter, none in summer; from late November inner Brno has its Christmas
+// market on Náměstí Svobody (stalls, the tree, a crowd, mulled wine), and on New Year's Eve fireworks at midnight. Now
+// and then a tram breaks down and the trams behind it queue (fix it, at its front). Shifts: drive a taxi, a tram or a
+// garbage truck for pay (the phone's WORK tab). And K takes photos: get a landmark in the frame and it goes in your
+// album (the phone's ALBUM tab), with a little of its history
+const EV = { faultT: 0, fault: null, mk: null, mkPeds: 0, nyeDay: -1 };
+function evReset() { Object.assign(EV, { faultT: rand(90, 200), fault: null, nyeDay: -1 }); }
+
+// ---- the Christmas market: stalls in a ring round the tree, on the square's paving near the orloj (found once)
+function mkSetup() {
+  if (EV.mk !== null) return EV.mk;
+  EV.mk = false;
+  const o = EA && EA.orloj; if (!o) return false;
+  const trk = []; for (const R of TL) for (let s = 0; s < R.len; s += 10) { const [x, y] = tramPt(R, s); if (d2(x, y, o.x, o.y) < 700 * 700) trk.push(x, y); } // (and clear of the tram tracks across the square)
+  const tz = trees.filter(q => d2(q.x, q.y, o.x, o.y) < 900 * 900);
+  const offTrack = (x, y, r) => { for (let k = 0; k < trk.length; k += 2) if (d2(trk[k], trk[k + 1], x, y) < r * r) return false; return true; };
+  const ox = Math.floor(o.x / T), oy = Math.floor(o.y / T), free = (i, j, r) => { if (!offTrack((i + 0.5) * T, (j + 0.5) * T, (r + 1.2) * T)) return false; for (let v = -r; v <= r; v++) for (let u = -r; u <= r; u++) if (tile(i + u, j + v) !== PLAZA || solidAt((i + u + 0.5) * T, (j + v + 0.5) * T)) return false; return true; };
+  let tree = null;
+  for (let r = 3; r <= 14 && !tree; r++) for (let k = 0; k < 24 && !tree; k++) { const a = k / 24 * TAU, i = Math.round(ox + Math.cos(a) * r), j = Math.round(oy + Math.sin(a) * r); if (free(i, j, 2) && !tz.some(q => d2(q.x, q.y, (i + 0.5) * T, (j + 0.5) * T) < 95 * 95)) tree = { x: (i + 0.5) * T, y: (j + 0.5) * T }; }
+  if (!tree) return false;
+  const stalls = [], tx = Math.floor(tree.x / T), ty = Math.floor(tree.y / T), hues = ['#b8322a', '#2f6b3a', '#b8322a', '#7a4a24'];
+  for (let r = 4; r <= 13 && stalls.length < 16; r += 1.5) for (let k = 0; k < 28 && stalls.length < 16; k++) {
+    const a = k / 28 * TAU + r, i = Math.round(tx + Math.cos(a) * r), j = Math.round(ty + Math.sin(a) * r), x = (i + 0.5) * T, y = (j + 0.5) * T;
+    if (!free(i, j, 1) || tz.some(q => d2(q.x, q.y, x, y) < 26 * 26) || d2(x, y, o.x, o.y) < (3 * T) ** 2 || stalls.some(s => d2(s.x, s.y, x, y) < (2.8 * T) ** 2)) continue;
+    const fa = Math.atan2(tree.y - y, tree.x - x);
+    stalls.push({ x, y, a: fa, col: hues[stalls.length % hues.length], fx: x + Math.cos(fa) * 18, fy: y + Math.sin(fa) * 18 });
+  }
+  if (stalls.length < 5) return false;
+  return (EV.mk = { tree, stalls });
+}
+const mkOpen = () => { const h = gameH(dayT * 24); return SEASON.market && h >= 10 && h < 22; };
+function updateMarket(dt) {
+  if (!B5 || !SEASON.tree || !mkSetup()) return;
+  const M = EV.mk, P0 = pp(), close = d2(P0.x, P0.y, M.tree.x, M.tree.y) < 900 * 900;
+  if (close && SEASON.market && eggOnce('market' + dayN, mkOpen() ? 'The Christmas market is on at Náměstí Svobody: stalls round the tree, and mulled wine (svařák) to warm you up.' : 'The Christmas market on Náměstí Svobody opens at 10:00.', 5)) {}
+  // the crowd: people wander from stall to stall while it's open
+  let n = 0;
+  for (const p of peds) if (p.mkt) {
+    if (p.dead || p.flee > 0 || !close || !mkOpen()) { p.mkt = null; continue; }
+    n++; if ((p.mkt.t -= dt) <= 0) { const s = pick(M.stalls); p.mkt.t = rand(6, 16); pedGo(p, s.fx + rand(-6, 6), s.fy + rand(-6, 6)); }
+  }
+  if (close && mkOpen() && n < 16 && peds.length < 230 && Math.random() < dt * 3) {
+    const s = pick(M.stalls), p = makePed(s.fx + rand(-8, 8), s.fy + rand(-8, 8));
+    p.mkt = { t: rand(2, 8) }; if (Math.random() < 0.5) p.shirt = pick(['#8b1e2b', '#1f3a5f', '#3d5a3a', '#5a3d2b', '#ececec']);
+  }
+}
+function mkStallAt(x, y) { const M = EV.mk; return M && mkOpen() ? M.stalls.find(s => d2(s.fx, s.fy, x, y) < 24 * 24) : null; }
+function drawMarket() {
+  const M = B5 && SEASON.tree && EV.mk; if (!M) return;
+  if (!onScreen(M.tree.x, M.tree.y, 500)) return;
+  const dk = darkness(), snow = WX.cover > 0.3;
+  if (SEASON.market) for (const s of M.stalls) {
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(s.a);
+    const l = 15, w = 19; // (front toward the tree, along +x)
+    ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.fillRect(-l / 2 + 2, -w / 2 + 2, l, w);
+    ctx.fillStyle = '#6b4526'; ctx.fillRect(-l / 2, -w / 2, l, w); // the hut
+    ctx.fillStyle = snow ? '#eef2f6' : s.col; ctx.fillRect(-l / 2 - 1, -w / 2 - 1, l / 2 + 1, w + 2); ctx.fillStyle = snow ? '#d6dde5' : shade(s.col, 0.75); ctx.fillRect(0, -w / 2 - 1, l / 2 + 2, w + 2); // the roof, ridge along y
+    ctx.fillStyle = '#c9a06a'; ctx.fillRect(l / 2, -w / 2 + 2, 3, w - 4); // the counter
+    if (mkOpen() || dk > 0.2) for (let k = 0; k < 6; k++) { const on = Math.sin(time * 3 + k * 1.7 + s.x) > -0.3; ctx.fillStyle = on ? ['#ffd54a', '#ff6b6b', '#7dd3ff'][k % 3] : '#555'; ctx.fillRect(l / 2 + 2.5, -w / 2 + 1.5 + k * (w - 3) / 5, 1.6, 1.6); }
+    ctx.restore();
+  }
+  // the tree: layers of branches, lights, the star on top
+  const { x, y } = M.tree;
+  ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.beginPath(); ctx.arc(x + 4, y + 5, 34, 0, TAU); ctx.fill();
+  for (const [r, c] of [[34, '#1d4a2a'], [26, '#25603a'], [17, '#2f7446'], [9, '#3a8a54']]) {
+    ctx.fillStyle = snow && r > 20 ? shade(c, 1.25) : c; ctx.beginPath();
+    for (let k = 0; k <= 16; k++) { const a = k / 16 * TAU, rr = k % 2 ? r * 0.78 : r; ctx[k ? 'lineTo' : 'moveTo'](x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+    ctx.fill();
+  }
+  for (let k = 0; k < 40; k++) { const a = k * 2.4, r = 6 + (k * 7.3) % 27, on = Math.sin(time * 2.5 + k) > -0.2 || dk < 0.2; ctx.fillStyle = on ? ['#ffe27a', '#ff5a5a', '#8ad8ff', '#ffffff'][k % 4] : '#2a3a2a'; ctx.fillRect(x + Math.cos(a) * r - 1, y + Math.sin(a) * r - 1, 2, 2); }
+  ctx.fillStyle = '#ffd54a'; ctx.beginPath(); for (let k = 0; k <= 10; k++) { const a = k / 10 * TAU - Math.PI / 2, rr = k % 2 ? 2.4 : 6; ctx[k ? 'lineTo' : 'moveTo'](x + Math.cos(a) * rr, y + Math.sin(a) * rr); } ctx.fill();
+  if (dk > 0.2) { ctx.globalAlpha = dk * 0.35; ctx.fillStyle = '#ffd27a'; ctx.beginPath(); ctx.arc(x, y, 60, 0, TAU); ctx.fill(); ctx.globalAlpha = 1; }
+}
+
+// ---- a tram breaks down: it stands where it is, hazard lights on, and the trams behind it queue. The fault clears by
+// itself after a minute or two; on foot at its front, Enter resets the breaker and the operator tips you
+function updateFault(dt) {
+  const F = EV.fault;
+  if (F) {
+    const t = F.t;
+    if (!trams.includes(t) || t.dead || t.cab || t.gone) { t.fault = null; EV.fault = null; return; }
+    if ((F.T -= dt) <= 0) { t.fault = null; EV.fault = null; if (onScreen(t.x, t.y, 300)) msg(`The tram's fault is fixed: line ${t.R.ref} moves again.`, 3); }
+    return;
+  }
+  if (!trams.length || lab || (EV.faultT -= dt) > 0) return;
+  EV.faultT = rand(160, 320);
+  const P0 = pp(), ok = trams.filter(t => !t.train && !t.cab && !t.dead && !t.left && t.v > 15 && !(t.dwell > 0) && Math.hypot(t.x - P0.x, t.y - P0.y) > 250 && Math.hypot(t.x - P0.x, t.y - P0.y) < 1300);
+  const t = pick(ok); if (!t) return;
+  t.fault = true; EV.fault = { t, T: rand(80, 130) };
+  msg(`A line ${t.R.ref} tram has broken down in ${where(t.x, t.y)}. The trams behind it are queuing.`, 5);
+}
+function faultFix() {
+  const F = EV.fault; if (!F || player.car) return false;
+  const tc = tramCabNear(player.x, player.y); if (!tc || tc.t !== F.t) return false;
+  F.t.fault = null; EV.fault = null; earn(250); sfx.good(); ach('fixer');
+  msg('You reset the tripped breaker and the tram hums back to life. The driver gives you $250.', 4);
+  post('fix', pick([`Someone just got a stuck tram going again in ${where(player.x, player.y)}. Hero.`, `${where(player.x, player.y)}: random person fixes a tram faster than the dispatch could. 👏`]), 2, 120);
+  return true;
+}
+function drawFault() {
+  const F = EV.fault; if (!F || !onScreen(F.t.x, F.t.y, 120)) return;
+  const S = F.t.sec[0], on = Math.sin(time * 8) > 0;
+  if (on) { ctx.fillStyle = '#ffb300'; for (const S2 of F.t.sec) { ctx.beginPath(); ctx.arc(S2.x, S2.y, 2.5, 0, TAU); ctx.fill(); } }
+  ctx.save(); ctx.translate(S.x, S.y - 34); ctx.scale(1.6, 1.6); ctx.fillStyle = '#ffd54a'; ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(9, 7); ctx.lineTo(-9, 7); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#222'; ctx.fillRect(-1, -4, 2, 6); ctx.fillRect(-1, 4, 2, 2); ctx.restore();
+}
+
+// ---- New Year's Eve: fireworks over the whole city round midnight
+function updateNYE(dt) {
+  if (!B5 || !SEASON.nye || lab) return;
+  const h = gameH(dayT * 24), on = h >= 23.9 || h < 0.6;
+  if (!on) return;
+  if (EV.nyeDay !== dayN && h < 0.6) { EV.nyeDay = dayN; msg('Midnight: šťastný nový rok! Fireworks go up all over Brno.', 6); ach('newyear'); }
+  EGG.fwT -= dt;
+  if (EGG.fwT <= 0) { EGG.fwT = rand(0.15, 0.6); const P0 = pp(), big = Math.random() < 0.25, x = P0.x + rand(-700, 700), y = P0.y + rand(-500, 500);
+    EGG.fw.push({ x, y, t: 0, T: big ? 2.8 : 2.2, r: big ? rand(160, 240) : rand(90, 150), n: big ? 56 : 34, ring2: big, c: pick(FW_COLS), c2: Math.random() < 0.4 ? pick(FW_COLS) : null, s: rand(TAU) });
+    const d = Math.hypot(x - P0.x, y - P0.y) / PXM; noise(big ? 0.9 : 0.6, big ? 160 : 220, 'lowpass', (big ? 0.45 : 0.3) * clamp(1 - d / 4000, 0.06, 1), 1, now() + d / 343); }
+}
+
+// ---- shifts: a taxi, a tram, a garbage truck. Pay comes as you go; leaving the vehicle ends the shift
+const SHIFTS = {
+  taxi: { name: 'TAXI', what: 'Pick up fares and drive them where they want to go. Quick and careful pays tips.', need: 'in a taxi' },
+  tram: { name: 'TRAM DRIVER', what: 'Stop at every stop on the line and let people on and off. On time pays a bonus.', need: 'in a tram\'s cab' },
+  dust: { name: 'DUSTMAN', what: 'Stop beside full bins: your dustman empties them. Knocked-over ones pay extra.', need: 'in a garbage truck' },
+};
+function shiftStart(job) {
+  if (mission) return mission.type === 'shift' ? 'You are on a shift already.' : 'Finish the job you\'re on first.';
+  if (heat >= 1) return 'Not while the police are after you.';
+  const c = player.car;
+  if (job === 'taxi' && !(c && c.type === 'taxi')) return 'Get into a taxi first.';
+  if (job === 'tram' && !(c && c.tram && !c.tram.train)) return 'Climb into a tram\'s cab first (at its front, on foot).';
+  if (job === 'dust' && !(c && c.type === 'garbage')) return 'Get into a garbage truck first.';
+  mission = { type: 'shift', job, car: c, n: 0, pay: 0, reward: 0, timer: 0, arc: null, t0: time, find: 1, fare: null, served: new Set(), missed: 0, dw: 0, R: null, i: 0, lastT: time, look: 0, bin: null };
+  if (job === 'dust') c.shiftBins = true;
+  ringing = null;
+  msg({ taxi: 'Taxi shift: dispatch will send you fares. Get out of the taxi to end the shift.', tram: 'Tram shift: stop at every stop (the arrow), wait while people get on and off. Get off to end the shift.', dust: 'Dustman shift: stop beside a full bin (the arrow) and wait for your dustman. Get out to end the shift.' }[job], 5);
+  sfx.pickup(); return null;
+}
+function shiftEnd(why) {
+  const m = mission; if (!m || m.type !== 'shift') return;
+  cleanupMission(m); mission = null; ringCd = 10;
+  const unit = { taxi: m.n === 1 ? 'fare' : 'fares', tram: m.n === 1 ? 'stop' : 'stops', dust: m.n === 1 ? 'bin' : 'bins' }[m.job];
+  bigText('SHIFT OVER', '#f1c40f', 3, `${m.n} ${unit} · ${fmt(m.pay)}${why ? ' · ' + why : ''}`);
+}
+function shiftPay(m, v, text) { earn(v); m.pay += v; m.n++; msg(`${text} +${fmt(v)}`, 3); sfx.clink(); }
+function shiftCleanup(m) {
+  if (m.fare && m.fare.p) { const p = m.fare.p; p.vip = false; p.fare = false; if (!peds.includes(p) && !p.dead) { const s = (m.car && sideSpot(m.car)) || pp(); p.x = s.x; p.y = s.y; peds.push(p); } }
+  if (m.car) { if (m.car.bins && m.job === 'dust') binDone(m.car); m.car.shiftBins = false; }
+}
+function shiftTick(m, dt) {
+  if (player.car !== m.car || (m.car && m.car.dead)) { shiftEnd(); return; }
+  if (heat >= 2 && m.job !== 'taxi') { shiftEnd('the police are after you'); return; }
+  if (m.job === 'taxi') taxiTick(m, dt); else if (m.job === 'tram') tramShiftTick(m, dt); else dustShiftTick(m, dt);
+}
+const FARE_HI = ['Evening.', 'Hi!', 'Dobrý den.', 'Čau.', 'Morning.', 'Hello there.'];
+function taxiTick(m, dt) {
+  const c = m.car, F = m.fare;
+  if (!F) {
+    if ((m.find -= dt) > 0) return;
+    if (heat >= 1) { m.find = 3; return; }
+    const t = farTile(250, 750, [WALK]); if (!t) { m.find = 2; return; }
+    const p = makePed(t.x, t.y); p.vip = true; p.fare = true;
+    m.fare = { p, st: 0 }; msg('Dispatch: a fare is waiting. Follow the arrow and stop beside them.', 3.5); return;
+  }
+  if (F.st === 0) {
+    if (F.p.dead || !peds.includes(F.p)) { m.fare = null; m.find = 3; msg('The fare is gone. Dispatch is finding another.', 3); return; }
+    if (heat >= 1) { F.p.vip = false; F.p.fare = false; m.fare = null; m.find = 6; msg('The fare saw the police after you and walked off.', 3); return; }
+    if (d2(F.p.x, F.p.y, c.x, c.y) < 46 * 46 && Math.abs(c.speed) < 30) {
+      peds.splice(peds.indexOf(F.p), 1);
+      const L = lmAll().filter(o => { const d = Math.hypot(o.x - c.x, o.y - c.y); return d > 700 && d < 2600; });
+      const D = L.length ? pick(L) : (() => { const q = farTile(800, 2200); return { x: q.x, y: q.y, name: where(q.x, q.y) }; })();
+      const tgt = L.length ? nearestWalk(D.x, D.y) || D : D, dist = Math.hypot(tgt.x - c.x, tgt.y - c.y);
+      Object.assign(F, { st: 1, x: tgt.x, y: tgt.y, name: D.name, dist, T: dist / 150 + 20, left: dist / 150 + 20, hp: c.hp });
+      msg(`"${pick(FARE_HI)} ${D.name}, please."`, 4); sfx.pickup();
+    }
+    return;
+  }
+  F.left -= dt;
+  const out = why => { const s = sideSpot(c) || c; F.p.x = s.x; F.p.y = s.y; F.p.vip = false; F.p.fare = false; F.p.flee = 3; F.p.fx = c.x; F.p.fy = c.y; peds.push(F.p); m.fare = null; m.find = 6; msg(why, 3.5); };
+  if (heat >= 1) { if (Math.abs(c.speed) < 60) out('The fare jumps out: "Not with the police after us!" No pay.'); return; }
+  if (c.hp < F.hp - CT[c.type].hp * 0.4) { out('The fare has had enough of your driving and gets out. No pay.'); return; }
+  if (d2(F.x, F.y, c.x, c.y) < 56 * 56 && Math.abs(c.speed) < 40) {
+    const base = Math.round(40 + F.dist / 8), dmg = clamp(1 - (F.hp - c.hp) / (CT[c.type].hp * 0.4), 0, 1), tip = F.left > 0 ? Math.round(base * (0.15 + 0.6 * F.left / F.T) * dmg) : 0;
+    const s = sideSpot(c) || c; F.p.x = s.x; F.p.y = s.y; F.p.vip = false; F.p.fare = false; peds.push(F.p);
+    shiftPay(m, base + tip, tip ? `${F.name}. "Keep the change." Fare and tip:` : `${F.name}, at last. No tip.`);
+    skGain('drive', 1.5); if (m.n >= 5) ach('taxi');
+    m.fare = null; m.find = rand(2, 5);
+  }
+}
+function nearestWalk(x, y) { const tx = Math.floor(x / T), ty = Math.floor(y / T); for (let r = 0; r < 40; r++) for (let j = ty - r; j <= ty + r; j++) for (let i = tx - r; i <= tx + r; i++) { if (Math.max(Math.abs(i - tx), Math.abs(j - ty)) !== r) continue; const k = tile(i, j); if (k === WALK || k === PLAZA) return { x: (i + 0.5) * T, y: (j + 0.5) * T }; } return null; }
+function tramShiftTick(m, dt) {
+  const t = m.car.tram, R = t.R;
+  let i = R.stops.findIndex(st => stopAt(t, st) > t.s - 22); if (i < 0) i = R.stops.length;
+  if (m.R !== R) { m.R = R; m.i = i; }
+  while (m.i < i) {
+    const st = R.stops[m.i++];
+    if (!m.served.has(st)) { m.missed++; msg(m.missed >= 3 ? 'Three stops skipped.' : `You went past ${st.name}: the people waiting there are not pleased.`, 3); if (m.missed >= 3) { shiftEnd('dispatch took you off the line'); return; } }
+  }
+  const st = m.st = R.stops[i]; if (!st) { m.dw = 0; return; }
+  const d = stopAt(t, st) - t.s;
+  if (Math.abs(d) < 22 && Math.abs(t.v) < 3 && !m.served.has(st)) {
+    m.dw += dt; t.doors = Math.min(1, t.doors + dt * 4); t.dT = m.dw; tramPax(t, st, dt, true);
+    const busy = peds.some(p => p.tp && p.tp.k === 'board' && p.tp.t === t && !p.gone && !p.dead) || (t.pax && t.pax.off > 0);
+    if (m.dw > 3.5 && (!busy || m.dw > 12)) {
+      m.served.add(st); m.dw = 0;
+      const prev = m.lastS ?? null, onTime = prev !== null && prev < st.s && time - m.lastT < (st.s - prev) / R.K.vavg * 1.35 + 10;
+      shiftPay(m, onTime ? 100 : 60, `${st.name}${onTime ? ', on time' : ''}:`); m.lastS = st.s; m.lastT = time; t.pax = null;
+      if (m.n >= 10) ach('tramshift');
+    }
+  } else m.dw = 0;
+}
+const binBeside = c => { const ca = Math.cos(c.angle), sa = Math.sin(c.angle); return binsNear(c.x, c.y, 70).find(b => !b.by && (binFull(b) || b.down) && Math.abs((b.hx - c.x) * ca + (b.hy - c.y) * sa) < 22 && Math.abs(-(b.hx - c.x) * sa + (b.hy - c.y) * ca) < 60); };
+function dustShiftTick(m, dt) {
+  const c = m.car;
+  if (!c.bins) {
+    if ((m.look -= dt) <= 0) { m.look = 1; let bd = 800 * 800; m.bin = null; for (const b of binsNear(c.x, c.y, 800)) if (!b.by && (binFull(b) || b.down)) { const d = d2(b.hx, b.hy, c.x, c.y); if (d < bd) { bd = d; m.bin = b; } } }
+    if (Math.abs(c.speed) < 5) { const b = binBeside(c); if (b) { b.by = c; c.bins = { b, t: 0, crew: null }; } }
+    return;
+  }
+  const J = c.bins;
+  if (!J.crew && Math.abs(c.speed) > 12) { binDone(c); return; }
+  if (J.crew && Math.abs(c.speed) > 12 && !m.warned) { m.warned = true; msg('Wait for your dustman!', 2); }
+  binCrew(c, dt);
+}
+function shiftBin(b, was) { const m = mission; if (!m || m.type !== 'shift' || m.job !== 'dust') return; shiftPay(m, was ? 65 : 45, was ? 'A knocked-over bin, stood up and emptied:' : 'Bin emptied:'); m.look = 0; if (m.n >= 10) ach('dustshift'); }
+function shiftLine(m) {
+  if (m.job === 'taxi') return !m.fare ? 'Taxi · waiting for dispatch' : m.fare.st === 0 ? 'Taxi · pick up the fare' : `Taxi · to ${m.fare.name}${m.fare.left > 0 ? ` · tip for ${Math.ceil(m.fare.left)} s` : ''}`;
+  if (m.job === 'tram') return `Line ${m.car.tram.R.ref} · ${m.st ? `next: ${m.st.name}` : 'end of the line'}${m.dw > 0 ? ' · doors open' : ''}`;
+  return m.car.bins ? 'Dustman · your dustman is at the bin' : m.bin ? 'Dustman · stop beside the next full bin' : 'Dustman · no full bins near: drive on';
+}
+function shiftTarget(m) {
+  if (m.job === 'taxi') return !m.fare ? null : m.fare.st === 0 ? m.fare.p : m.fare;
+  if (m.job === 'tram') { const t = m.car.tram; if (!m.st) return null; const [x, y] = tramPt(t.R, stopAt(t, m.st)); return { x, y }; }
+  return m.car.bins ? null : m.bin ? { x: m.bin.hx, y: m.bin.hy } : null;
+}
+// the phone's WORK tab
+function workRows() { return ['w_taxi', 'w_tram', 'w_dust', ...(mission && mission.type === 'shift' ? ['w_end'] : [])]; }
+function workAct(k) {
+  if (k === 'w_end') { shiftEnd(); phoneClose(); return; }
+  const job = k.slice(2), c = player.car, P0 = pp();
+  const here = (job === 'taxi' && c && c.type === 'taxi') || (job === 'tram' && c && c.tram && !c.tram.train) || (job === 'dust' && c && c.type === 'garbage');
+  if (here || mission) { const no = shiftStart(job); if (no) msg(no, 3); phoneClose(); return; }
+  let tg = null;
+  if (job === 'taxi') { let bd = 3000 ** 2; for (const q of cars) if (q.type === 'taxi' && !q.dead && !q.mission) { const d = d2(q.x, q.y, P0.x, P0.y); if (d < bd) { bd = d; tg = q; } } }
+  else if (job === 'tram') { let bd = 1e12; for (const s of TRAM_STOPS) if (!s.train) { const d = d2(s.x, s.y, P0.x, P0.y); if (d < bd) { bd = d; tg = s; } } }
+  else { let bd = 4000 ** 2; for (const q of cars) if (q.type === 'garbage' && !q.dead) { const d = d2(q.x, q.y, P0.x, P0.y); if (d < bd) { bd = d; tg = q; } } }
+  if (!tg) msg(job === 'dust' ? 'No garbage truck near you: they are out from 5:00 to 19:00, mostly in the morning.' : job === 'tram' ? 'No trams on this map.' : 'No taxi near you. They turn up in the traffic.', 3.5);
+  else { WAYPT = { x: tg.x, y: tg.y }; msg(job === 'taxi' ? 'The nearest taxi is marked on your map. Get in, then start the shift here.' : job === 'tram' ? 'The nearest tram stop is marked. Wait for a tram, climb into its cab at the front, then start the shift here.' : 'The nearest garbage truck is marked. Get in, then start the shift here.', 4); }
+  phoneClose();
+}
+
+// ---- landmarks for the album: inner Brno's sights (with a little history), or the island's
+const LM_DEF = B5 ? [
+  ['hall', 'the Old Town Hall', ['b', 'Stará radnice'], 'Brno\'s oldest secular building, the town hall from the 13th century. Anton Pilgram\'s Gothic portal (1511) has a crooked middle pinnacle: the story goes that the council paid him short. In the passage hang the Brno dragon (a stuffed crocodile) and Birk\'s wheel.'],
+  ['svobody', 'Náměstí Svobody', ['s', 'Náměstí Svobody'], 'Brno\'s main square since the Middle Ages, once the Lower Market. The black stone astronomical clock from 2010 drops a glass marble at 11 o\'clock, and the first hand to catch it keeps it.'],
+  ['zelny', 'Zelný trh', ['g', 49.1918, 16.6086], 'The Cabbage Market: there has been a market on this square since the Middle Ages. Its Baroque Parnas fountain was designed by Johann Bernhard Fischer von Erlach in the 1690s.'],
+  ['reduta', 'the Reduta Theatre', ['b', 'Reduta'], 'Often called the oldest theatre building in Central Europe. On 30 December 1767 the Mozart children gave a concert here: Wolfgang was eleven.'],
+  ['dietrich', 'the Dietrichstein Palace', ['b', 'Dietrichsteinský palác'], 'Home of the Moravian Museum, founded in 1817 and one of the oldest museums in the country.'],
+  ['petrov', 'Petrov Cathedral', ['s', 'Katedrála sv. Petra a Pavla'], 'The Cathedral of Saints Peter and Paul on Petrov hill. In 1645 the besieging Swedes were to give up if they had not taken Brno by noon; the bells rang noon an hour early, and they left. The bells still ring noon at 11.'],
+  ['spil', 'Špilberk Castle', ['e', 'spil'], 'Founded in the 13th century as a royal castle, later a Habsburg fortress and one of the harshest prisons in the monarchy. Today it is the Brno City Museum.'],
+  ['jakub', 'St James\'s Church', ['s', 'Kostel sv. Jakuba'], 'A Gothic church; under it lies one of Europe\'s largest ossuaries, found in 2001, with the bones of tens of thousands of people. On the tower a little stone man shows his bottom toward Petrov.'],
+  ['menin', 'the Měnín Gate', ['b', 'Měnínská brána'], 'The last of the gates in Brno\'s medieval town walls still standing.'],
+  ['mendel', 'the Augustinian abbey', ['b', 'Augustiniánské opatství Staré Brno'], 'Gregor Mendel, a monk and later the abbot here, crossed thousands of pea plants in the abbey garden from 1856 and found the laws of heredity, published in 1866.'],
+  ['thomas', 'St Thomas\'s Church', ['s', 'Kostel sv. Tomáše'], 'The church of the Augustinian monastery founded by the Moravian margraves. Margrave Jošt, who rides his horse on Moravské náměstí outside, is buried here.'],
+  ['jost', 'Jošt on his horse', ['e', 'jost'], 'Jaroslav Róna\'s statue of Margrave Jošt of Luxembourg on his long-legged horse (2015), called Odvaha, Courage.'],
+  ['besedni', 'Besední dům', ['b', 'Besední dům'], 'Built in 1871–73 to Theophil Hansen\'s design as a Czech social and concert hall; now the home of the Brno Philharmonic.'],
+  ['avion', 'Hotel Avion', ['b', 'Hotel Avion'], 'Bohuslav Fuchs\'s functionalist hotel of the late 1920s, squeezed onto a plot only about eight metres wide.'],
+  ['mahen', 'the Mahen Theatre', ['b', 'Mahenovo divadlo'], 'Opened in 1882 and among the first theatres in Europe lit entirely by Edison\'s electric bulbs.'],
+  ['janacek', 'the Janáček Theatre', ['b', 'Janáčkovo divadlo'], 'Brno\'s opera house, opened in 1965 and named after Leoš Janáček, who lived and composed in Brno.'],
+  ['redch', 'the Red Church', ['s', 'Červený kostel'], 'The Protestant church of Jan Amos Komenský, in unrendered red brick, built in 1863–67 to Heinrich von Ferstel\'s design.'],
+  ['tug', 'Villa Tugendhat', ['s', 'Vila Tugendhat'], 'Mies van der Rohe built it for the Tugendhats in 1928–30: the onyx wall, the windows that sink into the floor. A UNESCO World Heritage Site since 2001. In 1992 the Czech and Slovak leaders met here to agree on splitting Czechoslovakia.'],
+  ['jurkovic', 'Jurkovič\'s villa', ['b', 'Jurkovičova vila'], 'Dušan Jurkovič built this Art Nouveau house for himself in 1906, mixing in the folk building of the Carpathian villages.'],
+  ['luzanky', 'Lužánky park', ['b', 'Lužánky – středisko volného času'], 'Opened to the public by Emperor Joseph II in 1786: the oldest public park in the Czech lands.'],
+  ['station', 'the main station', ['s', 'Hlavní nádraží'], 'The first train from Vienna arrived in Brno in 1839. Whether to move the station south has been argued about for decades.'],
+  ['vyst', 'the Exhibition Grounds', ['s', 'Pavilon A'], 'Opened in 1928 with the Exhibition of Contemporary Culture, ten years after Czechoslovakia was founded.'],
+  ['az', 'the AZ Tower', ['s', 'AZ Tower'], 'At 111 metres, the tallest building in the Czech Republic since 2013.'],
+  ['rondo', 'Hala Rondo', ['s', 'Hala Rondo'], 'The home ice of HC Kometa Brno.'],
+  ['hvezd', 'the Observatory', ['s', 'Hvězdárna a planetárium'], 'On Kraví hora, Cow Hill: the observatory opened in 1954, and its big planetarium in 1991.'],
+  ['godel', 'Gödel\'s birthplace', ['e', 'godel'], 'Kurt Gödel was born on Pekařská in 1906. His incompleteness theorems (1931) showed that any consistent system rich enough for arithmetic has true statements it cannot prove.'],
+  ['loos', 'the Adolf Loos memorial', ['e', 'loos'], 'Adolf Loos, the architect who wrote "Ornament and Crime", was born in Brno in 1870.'],
+  ['kundera', 'Kundera\'s street', ['e', 'kundera'], 'Milan Kundera, the author of "The Unbearable Lightness of Being", was born on Purkyňova in 1929.'],
+  ['fit', 'FIT BUT', ['e', 'fit'], 'The Faculty of Information Technology of Brno University of Technology works in a Carthusian monastery founded in the 14th century.'],
+  ['bren', 'the old Zbrojovka works', ['e', 'bren'], 'Zbrojovka Brno designed the ZB vz. 26 light machine gun. Made under licence in Britain it became the Bren: BRno and ENfield.'],
+  ['dam', 'the Brno Reservoir', ['e', 'fw'], 'The dam on the Svratka was built in the 1930s. Every summer the Ignis Brunensis fireworks festival lights up the water.'],
+] : [
+  ['heis', 'Heisenberg Tower', ['s', 'Heisenberg Tower'], 'Named for Werner Heisenberg, whose uncertainty principle (1927) says a particle\'s position and momentum can\'t both be known exactly. The tower\'s height is known exactly. Its lift, never.'],
+  ['museum', 'the Museum of Uncertain History', ['s', 'Museum of Uncertain History'], 'Every exhibit is in a superposition of genuine and fake until somebody looks closely.'],
+  ['planck', 'St. Planck\'s Church', ['s', 'St. Planck\'s Church'], 'Max Planck brought the quantum into physics in 1900: light is given off in little packets of energy, h times its frequency.'],
+  ['hall', 'City Hall', ['s', 'City Hall'], 'The island\'s council meets here, in a superposition of agreeing and not.'],
+  ['dirac', 'Dirac Park', ['s', 'Dirac Park'], 'Paul Dirac\'s equation for the electron (1928) predicted antimatter; the positron was found four years later.'],
+  ['mall', 'Superposition Mall', ['s', 'Superposition Mall'], 'Every shop is open and shut until you try the door.'],
+  ['stadium', 'Quantum Stadium', ['s', 'Quantum Stadium'], 'Nobody knows the score until the final whistle measures it.'],
+  ['sing', 'The Naked Singularity', ['s', 'The Naked Singularity'], 'A singularity with no event horizon round it. Roger Penrose\'s cosmic censorship conjecture (1969) says nature doesn\'t allow them. The club disagrees.'],
+  ['bell', 'Bell\'s Chapel', ['s', 'Bell\'s Chapel'], 'John Bell showed in 1964 that no theory of local hidden variables can match all of quantum mechanics\' predictions, and experiments agree with quantum mechanics.'],
+  ['born', 'the Born Rule Chapel', ['s', 'Born Rule Chapel'], 'Max Born, 1926: the square of a wavefunction\'s amplitude is the probability of finding the particle there.'],
+  ['palace', 'Schrödinger\'s Palace', ['s', 'Schrödinger\'s Palace'], 'Erwin Schrödinger\'s cat (1935), alive and dead in a box until it\'s opened, was meant to show how odd the theory is when taken to everyday things.'],
+  ['casino', 'the Wavefunction Casino', ['s', 'Wavefunction Casino'], 'Every bet is a measurement. The house always collapses in its own favour.'],
+  ['hotel', 'the Coral Grand Hotel', ['s', 'Coral Grand Hotel'], 'Like David Hilbert\'s Grand Hotel, with infinitely many rooms: full, and yet there is always room for one more guest.'],
+  ['higgs', 'Higgs Farm', ['s', 'Higgs Farm'], 'The Higgs boson, predicted in 1964, was found at CERN in 2012.'],
+  ['fermion', 'Fermion Farm', ['s', 'Fermion Farm'], 'Fermions (electrons, protons, neutrons) can\'t share a state: Wolfgang Pauli\'s exclusion principle (1925), which is why atoms have shells.'],
+  ['eigen', 'the Eigen Observatory', ['s', 'Eigen Observatory'], 'An eigenstate is a state a measurement leaves as it was: you get the same answer every time you look.'],
+  ['atoms', 'the Atom Array Lab', ['s', 'Atom Array Lab'], 'Single atoms held in optical tweezers and entangled through their Rydberg states: one of today\'s ways to build a quantum computer.'],
+];
+let LM = null;
+function lmAll() {
+  if (LM) return LM;
+  LM = [];
+  for (const [k, name, at, card] of LM_DEF) {
+    let p = null;
+    if (at[0] === 's') { const s = siteRect(at[1]); if (s) p = { x: (s.x0 + s.x1) / 2 * T, y: (s.y0 + s.y1) / 2 * T }; }
+    else if (at[0] === 'b') { const b = buildings.find(q => q.bname === at[1]); if (b) p = { x: b.x + b.w / 2, y: b.y + b.h / 2 }; }
+    else if (at[0] === 'e') { const q = EA && EA[at[1]]; if (q && q.x !== undefined) p = { x: q.x, y: q.y }; }
+    else if (at[0] === 'g') { const [x, y] = geo(at[1], at[2]); p = { x: x * T, y: y * T }; }
+    if (p) LM.push({ k, name: name.replace(/^the /, 'The '), dest: name, x: p.x, y: p.y, card });
+  }
+  for (const o of LM) o.name = o.name[0].toUpperCase() + o.name.slice(1);
+  return LM;
+}
+const ALB_KEY = 'qta.album.' + MAP_ID;
+const ALBUM = (() => { try { const o = JSON.parse(localStorage.getItem(ALB_KEY) || '{}'); return { got: o.got || {}, pic: o.pic || {} }; } catch (e) { return { got: {}, pic: {} }; } })();
+const ALB_IMG = {};
+function albumSave() { try { localStorage.setItem(ALB_KEY, JSON.stringify(ALBUM)); } catch (e) { try { localStorage.setItem(ALB_KEY, JSON.stringify({ got: ALBUM.got, pic: {} })); } catch (e2) {} } }
+function albumImg(k) { const s = ALBUM.pic[k]; if (!s) return null; let I = ALB_IMG[k]; if (!I || I.src !== s) { I = ALB_IMG[k] = new Image(); I.src = s; } return I.complete && I.naturalWidth ? I : null; }
+const distName = (x, y) => (DISTRICTS[districtAt(x, y)] || {}).name || 'town';
+const albumN = () => lmAll().filter(o => ALBUM.got[o.k]).length;
+
+// ---- the camera (K): the world holds still, the HUD goes; pan and zoom, then snap
+let PHOTO = null;
+function photoOpen() {
+  if (state !== 'play' || player.hidden || player.down || player.isGuest || NET.role === 'guest' || lab) return;
+  PHOTO = { x0: cam.x, y0: cam.y, z0: cam.zoom, snap: false, flash: 0, card: null, full: null };
+  state = 'photo'; touchEl.style.visibility = 'hidden'; lmAll();
+}
+function photoClose() { if (PHOTO) { cam.x = PHOTO.x0; cam.y = PHOTO.y0; cam.zoom = PHOTO.z0; } PHOTO = null; state = 'play'; touchEl.style.visibility = ''; }
+function photoInFrame() { // the landmark nearest the middle of the frame, if one is well inside it and you are near enough
+  const P0 = pp(), vw = W / cam.zoom, vh = H / cam.zoom; let best = null, bd = 1e18;
+  for (const o of lmAll()) {
+    const dx = o.x - cam.x, dy = o.y - cam.y;
+    if (Math.abs(dx) > vw * 0.36 || Math.abs(dy) > vh * 0.36 || d2(o.x, o.y, P0.x, P0.y) > 1100 * 1100) continue;
+    const d = dx * dx + dy * dy; if (d < bd) { bd = d; best = o; }
+  }
+  return best;
+}
+function updatePhoto(dt) {
+  const P = PHOTO; P.flash = Math.max(0, P.flash - dt);
+  if (P.card) {
+    if (hit('Escape', 'KeyK')) photoClose();
+    else if (hit('KeyS')) photoDownload();
+    else if (hit('Enter', 'Space', 'NumpadEnter', 'Tap')) P.card = null;
+    return;
+  }
+  if (hit('Escape', 'KeyK') || (hit('Tap') && tapAt && tapAt.x > W - 70 && tapAt.y < 70)) { photoClose(); return; }
+  const sp = 420 * dt / cam.zoom;
+  if (keys.left) cam.x -= sp; if (keys.right) cam.x += sp; if (keys.up) cam.y -= sp; if (keys.down) cam.y += sp;
+  cam.x = clamp(cam.x, P.x0 - 600, P.x0 + 600); cam.y = clamp(cam.y, P.y0 - 600, P.y0 + 600);
+  if (hit('KeyE', 'Equal', 'NumpadAdd')) cam.zoom = Math.min(P.z0 * 2.5, cam.zoom * 1.25);
+  if (hit('KeyQ', 'Minus', 'NumpadSubtract')) cam.zoom = Math.max(P.z0 * 0.4, cam.zoom / 1.25);
+  if (hit('Enter', 'Space', 'NumpadEnter', 'Tap')) P.snap = true;
+}
+function photoTake() { // (right after the world is drawn, before the overlay: the picture as it is)
+  const P = PHOTO; P.snap = false; P.flash = 0.35; noise(0.07, 2600, 'highpass', 0.25); tone(1800, 0.05, 'square', 0.03);
+  const o = photoInFrame(), tw = 320, th = 200, c2 = document.createElement('canvas'); c2.width = tw; c2.height = th;
+  const g = c2.getContext('2d'), sw = cv.width, sh = cv.height, sc = Math.max(tw / sw, th / sh), cw = tw / sc, ch = th / sc;
+  g.drawImage(cv, (sw - cw) / 2, (sh - ch) / 2, cw, ch, 0, 0, tw, th);
+  let thumb = null; try { thumb = c2.toDataURL('image/jpeg', 0.72); P.full = cv.toDataURL('image/jpeg', 0.9); } catch (e) {}
+  P.thumb = c2;
+  let st = 'none';
+  if (o) {
+    st = ALBUM.got[o.k] ? 'again' : 'new';
+    if (st === 'new') ALBUM.got[o.k] = Date.now();
+    if (thumb) ALBUM.pic[o.k] = thumb;
+    albumSave(); ach('photo');
+    const n = albumN(); if (n >= 10) ach('album10'); if (n >= lmAll().length) ach('albumall');
+    if (st === 'new') post('photo', pick([`Spotted someone taking photos of ${o.dest}. Tourist season never ends.`, `${o.name} looking good today 📸`]), 0.5, 200);
+  }
+  P.card = { o, st };
+}
+function photoDownload() { const P = PHOTO; if (!P || !P.full) return; try { const a = document.createElement('a'); a.href = P.full; a.download = `qta-${P.card && P.card.o ? P.card.o.k : 'photo'}.jpg`; document.body.appendChild(a); a.click(); a.remove(); msg('Saved to your device.', 2); } catch (e) {} }
+function drawPhoto() {
+  const P = PHOTO; if (!P) return;
+  const tch = touchOn();
+  if (P.card) {
+    const C = P.card, pw = Math.min(W - 24, 460), x0 = (W - pw) / 2, iw = pw - 32, ih = iw * 200 / 320, lines = C.o ? wrapLines(C.o.card, pw - 32, 'bold 12px ui-monospace, Menlo, Consolas, monospace') : [], ph = Math.min(H - 24, 110 + ih + lines.length * 16), y0 = (H - ph) / 2;
+    ctx.fillStyle = 'rgba(4,6,10,.7)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#f4efe4'; rrect(x0, y0, pw, ph, 6);
+    if (P.thumb) ctx.drawImage(P.thumb, x0 + 16, y0 + 16, iw, ih);
+    let y = y0 + 16 + ih + 24;
+    const head = !C.o ? 'Nice shot. No landmark in the middle of it, though.' : C.st === 'new' ? `NEW IN YOUR ALBUM · ${albumN()}/${lmAll().length}` : `${C.o.name}: already in your album (this picture replaces the old one)`;
+    txt(head, x0 + 16, y, 12, C.st === 'new' ? '#1e7a3a' : '#5a5040');
+    if (C.o) { y += 20; txt(C.o.name, x0 + 16, y, 16, '#222', 'left', true); y += 18; for (const l of lines) { if (y > y0 + ph - 30) break; txt(l, x0 + 16, y, 12, '#333'); y += 16; } }
+    txt(tch ? 'tap to go on' : pw < 420 ? 'Enter: go on · S: save · Esc: back' : 'Enter: go on · S: save the picture · Esc: back to the game', x0 + pw / 2, y0 + ph - 10, 10, '#776', 'center');
+    return;
+  }
+  // the viewfinder: corners, thirds, what's in frame
+  const m = 18; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 2; ctx.beginPath();
+  for (const [x, y, dx, dy] of [[m, m, 1, 1], [W - m, m, -1, 1], [m, H - m, 1, -1], [W - m, H - m, -1, -1]]) { ctx.moveTo(x, y + dy * 28); ctx.lineTo(x, y); ctx.lineTo(x + dx * 28, y); }
+  ctx.stroke(); ctx.strokeStyle = 'rgba(255,255,255,.18)'; ctx.lineWidth = 1; ctx.beginPath();
+  for (const f of [1 / 3, 2 / 3]) { ctx.moveTo(W * f, 0); ctx.lineTo(W * f, H); ctx.moveTo(0, H * f); ctx.lineTo(W, H * f); } ctx.stroke();
+  const o = photoInFrame();
+  if (o) { const sx = W / 2 + (o.x - cam.x) * cam.zoom, sy = H / 2 + (o.y - cam.y) * cam.zoom; ctx.strokeStyle = '#ffd54a'; ctx.lineWidth = 2; ctx.beginPath(); for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { ctx.moveTo(sx + dx * 30, sy + dy * 18); ctx.lineTo(sx + dx * 30, sy + dy * 30); ctx.lineTo(sx + dx * 18, sy + dy * 30); } ctx.stroke(); txt(`${o.name}${ALBUM.got[o.k] ? ' ✓' : ''}`, sx, sy + 48, 13, '#ffd54a', 'center'); }
+  txt(`📷 ${albumN()}/${lmAll().length} landmarks`, 28, 46, 13, '#fff');
+  if (tch) txt('✕', W - 40, 46, 18, '#fff', 'center');
+  if (tch) txt('tap to take the picture', W / 2, H - 28, 12, '#fff', 'center');
+  else if (W < 640) { txt('Enter / Space: snap · K / Esc: back', W / 2, H - 46, 12, '#fff', 'center'); txt('arrows: look around · Q / E: zoom', W / 2, H - 28, 12, '#fff', 'center'); }
+  else txt('Enter / Space: snap · arrows: look around · Q / E: zoom · K / Esc: back', W / 2, H - 28, 12, '#fff', 'center');
+  if (P.flash > 0) { ctx.fillStyle = `rgba(255,255,255,${P.flash / 0.35})`; ctx.fillRect(0, 0, W, H); }
+}
+
+// ---- every frame (the host's), and the world's drawing; Enter by a stall or a broken tram
+function updateCity(dt) {
+  if (lab) return;
+  updateMarket(dt); updateFault(dt); updateNYE(dt);
+  if (state === 'play' && hit('KeyK')) photoOpen();
+}
+function drawCity() { drawMarket(); drawFault(); if (mission && mission.type === 'shift' && mission.fare && mission.fare.st === 0) { const p = mission.fare.p; ctx.strokeStyle = '#ffd54a'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p.x, p.y, 9 + Math.sin(time * 5) * 1.5, 0, TAU); ctx.stroke(); } }
+function cityEnter() {
+  if (player.car || player.isGuest) return false;
+  if (faultFix()) return true;
+  const s = B5 && mkSetup() && mkStallAt(player.x, player.y);
+  if (s) {
+    if (player.cash < 3) { msg('Mulled wine is $3. You can\'t even afford that.', 2.5); return true; }
+    player.cash -= 3; player.hp = Math.max(player.hp, 100); sfx.pickup(); ach('xmas');
+    msg(pick(['Svařák, hot and sweet with cinnamon: you\'re warm again. -$3', 'A mug of mulled wine by the tree. Health full. -$3', 'Punč with rum: the cold is gone. -$3']), 3);
+    return true;
+  }
+  return false;
 }
 
 // ============================================================ the city, deeper: witnesses, skills, the phone and its
@@ -13795,12 +14259,12 @@ function ring(x, y, r, f, col) {
 }
 
 // ---- the phone (B): the ψ-feed, the heists, your businesses, your skills. The game waits while it's out.
-const PH_TABS = ['FEED', 'HEISTS', 'BUSINESS', 'SKILLS'];
+const PH_TABS = ['FEED', 'HEISTS', 'BUSINESS', 'SKILLS', 'WORK', 'ALBUM'];
 let PH = null, WAYPT = null;
 function phoneOpen() {
   if (state !== 'play' || lab || player.hidden || player.down) return;
   if (player.isGuest || NET.role === 'guest') { msg('The phone is the host\'s.', 2); return; }
-  PH = { tab: 0, sel: 0, plan: -1, btn: [], scroll: 0 }; state = 'phone'; touchEl.style.visibility = 'hidden'; sfx.pickup();
+  PH = { tab: 0, sel: 0, plan: -1, btn: [], scroll: 0, card: -1 }; state = 'phone'; touchEl.style.visibility = 'hidden'; sfx.pickup();
 }
 function phoneClose() { PH = null; state = 'play'; touchEl.style.visibility = ''; }
 function phoneRows() {
@@ -13809,10 +14273,14 @@ function phoneRows() {
     return HEIST_DEF.map((_, i) => 'h' + i);
   }
   if (PH.tab === 2) return BIZ.map((_, i) => 'b' + i);
+  if (PH.tab === 4) return workRows();
+  if (PH.tab === 5) return PH.card >= 0 ? ['back'] : lmAll().map((_, i) => 'a' + i);
   return [];
 }
 function phoneAct(k) {
   const pl = HEIST.plan;
+  if (k[0] === 'w' && k[1] === '_') { workAct(k); return; }
+  if (PH.tab === 5) { if (k === 'back') { PH.card = -1; PH.sel = PH.csel || 0; return; } const i = +k.slice(1), o = lmAll()[i]; if (ALBUM.got[o.k]) { PH.card = i; PH.csel = PH.sel; PH.sel = 0; } else { WAYPT = { x: o.x, y: o.y }; msg(`Somewhere in ${distName(o.x, o.y)}: marked on your map. Take its picture (K).`, 3); phoneClose(); } return; }
   if (k === 'quiet') pl.quiet = !pl.quiet;
   else if (k === 'driver') pl.driver = !pl.driver;
   else if (k === 'gunman') pl.gunman = !pl.gunman;
@@ -13829,9 +14297,9 @@ function updatePhone() {
   const tp = hit('Tap') && tapAt ? (PH.btn.find(b => tapAt.x > b.x && tapAt.x < b.x + b.w && tapAt.y > b.y && tapAt.y < b.y + b.h) || { k: 'out' }).k : null;
   if (hit('Escape', 'KeyB') || tp === 'out' || tp === 'close') { phoneClose(); return; }
   const rows = phoneRows();
-  if (tp && tp.startsWith('tab')) { PH.tab = +tp.slice(3); PH.sel = 0; PH.plan = -1; PH.scroll = 0; return; }
-  if (hit('ArrowRight', 'KeyD', 'Tab')) { PH.tab = (PH.tab + 1) % PH_TABS.length; PH.sel = 0; PH.plan = -1; PH.scroll = 0; return; }
-  if (hit('ArrowLeft', 'KeyA')) { PH.tab = (PH.tab + PH_TABS.length - 1) % PH_TABS.length; PH.sel = 0; PH.plan = -1; PH.scroll = 0; return; }
+  if (tp && tp.startsWith('tab')) { PH.tab = +tp.slice(3); PH.sel = 0; PH.plan = -1; PH.scroll = 0; PH.card = -1; return; }
+  if (hit('ArrowRight', 'KeyD', 'Tab')) { PH.tab = (PH.tab + 1) % PH_TABS.length; PH.sel = 0; PH.plan = -1; PH.scroll = 0; PH.card = -1; return; }
+  if (hit('ArrowLeft', 'KeyA')) { PH.tab = (PH.tab + PH_TABS.length - 1) % PH_TABS.length; PH.sel = 0; PH.plan = -1; PH.scroll = 0; PH.card = -1; return; }
   if (hit('ArrowUp', 'KeyW')) { if (rows.length) PH.sel = Math.max(0, PH.sel - 1); else PH.scroll = Math.max(0, PH.scroll - 1); }
   if (hit('ArrowDown', 'KeyS')) { if (rows.length) PH.sel = Math.min(rows.length - 1, PH.sel + 1); else PH.scroll = Math.min(Math.max(0, FEED.posts.length - 3), PH.scroll + 1); }
   if (tp && tp.startsWith('row')) { const i = +tp.slice(3); if (i === PH.sel || touchOn()) { PH.sel = i; phoneAct(rows[i]); } else PH.sel = i; return; }
@@ -13895,6 +14363,37 @@ function drawPhone() {
       rowBox(i, 50); txt(b.name, cx, y + 13, 13, b.own ? '#7dff8a' : '#fff'); txt(b.own ? `till ${fmt(b.till)}` : fmt(b.price), cx + cw, y + 13, 12, b.own ? '#7dff8a' : '#ffd54a', 'right');
       txt(`${where(b.x, b.y)} · ${fmt(b.inc)}/h · washes ${fmt(b.wash)}/h`, cx, y + 32, 10, '#8a96a6'); y += 56;
     });
+  } else if (PH.tab === 4) { // shifts
+    const m = mission && mission.type === 'shift' ? mission : null;
+    wrap(m ? `On a ${SHIFTS[m.job].name.toLowerCase()} shift: ${m.n} done, ${fmt(m.pay)} so far.` : 'Honest work, paid as you go. Start a shift when you are in the right vehicle; get out to end it.', 11, '#9ab', 3); y += 6;
+    workRows().forEach((k, i) => {
+      if (k === 'w_end') { rowBox(i, 32); txt('END THE SHIFT', cx + cw / 2, y + 16, 14, '#ffb27a', 'center', true); y += 38; return; }
+      const job = k.slice(2), J = SHIFTS[job], c = player.car, here = (job === 'taxi' && c && c.type === 'taxi') || (job === 'tram' && c && c.tram && !c.tram.train) || (job === 'dust' && c && c.type === 'garbage');
+      const L = wrapLines(J.what, cw, 'bold 10px ui-monospace, Menlo, Consolas, monospace').slice(0, 3), rh = 40 + L.length * 13;
+      rowBox(i, rh); txt(J.name, cx, y + 13, 13, m && m.job === job ? '#7dff8a' : '#fff');
+      txt(m && m.job === job ? 'on shift' : here ? 'Enter: start' : `Enter: find one`, cx + cw, y + 13, 11, here ? '#7dff8a' : '#9ab', 'right');
+      L.forEach((l, j) => txt(l, cx, y + 30 + j * 13, 10, '#8a96a6')); y += rh + 6;
+    });
+  } else if (PH.tab === 5) { // the album
+    const L = lmAll(), n = albumN();
+    if (PH.card >= 0) {
+      const o = L[PH.card], I = albumImg(o.k), iw = cw, ih = iw * 200 / 320;
+      if (I) ctx.drawImage(I, cx, y, iw, ih); else { ctx.fillStyle = '#222a35'; ctx.fillRect(cx, y, iw, ih); }
+      y += ih + 20; txt(o.name, cx, y, 15, '#ffd54a', 'left', true); y += 8; wrap(o.card, 11, '#dfe6ee', 12); y += 8;
+      rowBox(0, 28); txt('back', cx + cw / 2, y + 14, 12, '#9ab', 'center');
+    } else {
+      txt(`${n} / ${L.length} landmarks`, cx, y + 12, 13, '#ffd54a'); y += 20;
+      wrap(`${touchOn() ? 'The 📷 button' : 'K'} takes a photo: get a landmark into the middle of it. Enter: a found one's card, or mark one you haven't found yet.`, 10, '#8a96a6', 3); y += 4;
+      const rh = 46, vis = Math.max(1, Math.floor((y0 + ph - 40 - y) / (rh + 4)));
+      PH.scroll = clamp(PH.scroll, Math.max(0, PH.sel - vis + 1), Math.min(PH.sel, Math.max(0, L.length - vis)));
+      for (let i = PH.scroll; i < Math.min(L.length, PH.scroll + vis); i++) {
+        const o = L[i], got = ALBUM.got[o.k], I = got && albumImg(o.k);
+        rowBox(i, rh);
+        if (I) ctx.drawImage(I, cx - 2, y - 1, 61, 38); else { ctx.fillStyle = '#222a35'; ctx.fillRect(cx - 2, y - 1, 61, 38); txt('?', cx + 28, y + 24, 16, '#445', 'center'); }
+        txt(got ? o.name : '? ? ?', cx + 68, y + 15, 12, got ? '#fff' : '#667');
+        txt(got ? where(o.x, o.y) : `somewhere in ${distName(o.x, o.y)}`, cx + 68, y + 32, 10, '#8a96a6'); y += rh + 4;
+      }
+    }
   } else { // skills
     const bars = (sk, nm, col) => {
       txt(nm, cx, y + 14, 14, col); y += 22;
@@ -13936,12 +14435,12 @@ function drawDeepHUD() {
 // what the deeper city adds to the world each frame (the host's: a guest only sees it)
 function updateDeep(dt) {
   if (lab) return;
-  updateCalls(dt); updateFeed(dt); updateBiz(dt);
+  updateCalls(dt); updateFeed(dt); updateBiz(dt); updateCity(dt);
   if (WAYPT && !player.hidden) { const P = pp(); if (d2(WAYPT.x, WAYPT.y, P.x, P.y) < 60 * 60 || mission) WAYPT = null; }
   if (state === 'play' && !player.hidden) { if (hit('KeyB')) phoneOpen(); else if (hit('KeyC')) switchChar(); }
 }
 function deepReset() {
-  calls = []; DESC = null; WAYPT = null; WASHED = 0; bizT = 0;
+  calls = []; DESC = null; WAYPT = null; WASHED = 0; bizT = 0; evReset();
   Object.assign(FEED, { fame: 0, posts: [], cd: {}, toast: null, chaseT: 0, leakT: 8 });
   for (const b of BIZ) Object.assign(b, { own: false, till: 0, ask: 0 });
   for (const H of HEIST.list) Object.assign(H, { scouted: false, done: -9, n: 0 });
@@ -14307,6 +14806,8 @@ function frame(nowT) {
     updateScene(dt);
   } else if (state === 'phone') {
     updatePhone(dt);
+  } else if (state === 'photo') {
+    updatePhoto(dt);
   } else if (state === 'over') {
     time += dt;
     if (hit('Enter', 'Tap', 'NumpadEnter')) newGame();
@@ -14316,7 +14817,8 @@ function frame(nowT) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#111'; ctx.fillRect(0, 0, cv.width, cv.height);
   drawWorld();
-  if (state === 'title') drawTitle();
+  if (state === 'photo') { if (PHOTO.snap) photoTake(); ctx.save(); ctx.setTransform(DPR, 0, 0, DPR, 0, 0); drawPhoto(); ctx.restore(); }
+  else if (state === 'title') drawTitle();
   else {
     drawHUD();
     if (state === 'pause') {
